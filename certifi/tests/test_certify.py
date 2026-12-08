@@ -17,6 +17,13 @@ E_TUGRA_SHA256_FINGERPRINTS = {
     "873f4685fa7f563625252e6d36bcd7f16fc24951f264e47e1b954f4908cdca13",
 }
 
+# CVE-2024-39689: the GLOBALTRUST root certificates must not be part of the bundle.
+# See https://github.com/certifi/python-certifi/security/advisories/GHSA-248v-346w-9cwc
+GLOBALTRUST_SHA256_FINGERPRINTS = {
+    # GLOBALTRUST 2020
+    "9a296a5182d1d451a2e37f439b74daafa267523329f90f9a0d2007c334e23c9a",
+}
+
 
 class TestCertifi(unittest.TestCase):
     def test_cabundle_exists(self) -> None:
@@ -54,3 +61,28 @@ class TestCertifi(unittest.TestCase):
         }
         assert trusted
         assert not trusted & E_TUGRA_SHA256_FINGERPRINTS
+
+    def test_globaltrust_roots_not_in_bundle(self) -> None:
+        content = certifi.contents()
+        pem_certs = re.findall(
+            r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----",
+            content,
+            re.DOTALL,
+        )
+        assert pem_certs
+        fingerprints = {
+            hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+            for pem in pem_certs
+        }
+        assert not fingerprints & GLOBALTRUST_SHA256_FINGERPRINTS
+        assert "GLOBALTRUST" not in content
+        assert "e-commerce monitoring GmbH" not in content
+
+    def test_globaltrust_roots_not_trusted_by_ssl_context(self) -> None:
+        context = ssl.create_default_context(cafile=certifi.where())
+        trusted = {
+            hashlib.sha256(der).hexdigest()
+            for der in context.get_ca_certs(binary_form=True)
+        }
+        assert trusted
+        assert not trusted & GLOBALTRUST_SHA256_FINGERPRINTS
