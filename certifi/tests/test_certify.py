@@ -1,7 +1,21 @@
+import hashlib
 import os
+import re
+import ssl
 import unittest
 
 import certifi
+
+# CVE-2023-37920: the E-Tugra root certificates must not be part of the bundle.
+# See https://github.com/certifi/python-certifi/security/advisories/GHSA-xqr8-7jwr-rhp7
+E_TUGRA_SHA256_FINGERPRINTS = {
+    # E-Tugra Certification Authority
+    "b0bfd52bb0d7d9bd92bf5d4dc13da255c02c542f378365ea893911f55e55f23c",
+    # E-Tugra Global Root CA RSA v3
+    "ef66b0b10a3cdb9f2e3648c76bd2af18ead2bfe6f117655e28c4060da1a3f4c2",
+    # E-Tugra Global Root CA ECC v3
+    "873f4685fa7f563625252e6d36bcd7f16fc24951f264e47e1b954f4908cdca13",
+}
 
 
 class TestCertifi(unittest.TestCase):
@@ -16,3 +30,27 @@ class TestCertifi(unittest.TestCase):
         assert os.path.exists(
             os.path.join(os.path.dirname(certifi.__file__), 'py.typed')
         )
+
+    def test_e_tugra_roots_not_in_bundle(self) -> None:
+        content = certifi.contents()
+        pem_certs = re.findall(
+            r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----",
+            content,
+            re.DOTALL,
+        )
+        assert pem_certs
+        fingerprints = {
+            hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+            for pem in pem_certs
+        }
+        assert not fingerprints & E_TUGRA_SHA256_FINGERPRINTS
+        assert "E-Tugra" not in content
+
+    def test_e_tugra_roots_not_trusted_by_ssl_context(self) -> None:
+        context = ssl.create_default_context(cafile=certifi.where())
+        trusted = {
+            hashlib.sha256(der).hexdigest()
+            for der in context.get_ca_certs(binary_form=True)
+        }
+        assert trusted
+        assert not trusted & E_TUGRA_SHA256_FINGERPRINTS
