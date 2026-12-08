@@ -24,6 +24,14 @@ GLOBALTRUST_SHA256_FINGERPRINTS = {
     "9a296a5182d1d451a2e37f439b74daafa267523329f90f9a0d2007c334e23c9a",
 }
 
+# CVE-2026-144304: the emSign ECC Root CA - G3 certificate must not be part of
+# the bundle.
+# See https://github.com/certifi/python-certifi/commit/5cb238caeeb6c30ec1a7309ad3e16a5aa7b10ce8
+EMSIGN_G3_SHA256_FINGERPRINTS = {
+    # emSign ECC Root CA - G3
+    "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b",
+}
+
 
 class TestCertifi(unittest.TestCase):
     def test_cabundle_exists(self) -> None:
@@ -86,3 +94,27 @@ class TestCertifi(unittest.TestCase):
         }
         assert trusted
         assert not trusted & GLOBALTRUST_SHA256_FINGERPRINTS
+
+    def test_emsign_ecc_g3_root_not_in_bundle(self) -> None:
+        content = certifi.contents()
+        pem_certs = re.findall(
+            r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----",
+            content,
+            re.DOTALL,
+        )
+        assert pem_certs
+        fingerprints = {
+            hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+            for pem in pem_certs
+        }
+        assert not fingerprints & EMSIGN_G3_SHA256_FINGERPRINTS
+        assert "emSign ECC Root CA - G3" not in content
+
+    def test_emsign_ecc_g3_root_not_trusted_by_ssl_context(self) -> None:
+        context = ssl.create_default_context(cafile=certifi.where())
+        trusted = {
+            hashlib.sha256(der).hexdigest()
+            for der in context.get_ca_certs(binary_form=True)
+        }
+        assert trusted
+        assert not trusted & EMSIGN_G3_SHA256_FINGERPRINTS
